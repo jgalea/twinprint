@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>twinprint</title>
+<script type="module" src="model-viewer.min.js"></script>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f6f4; --fg: #1b1b1a; --muted: #6b6b66; --card: #fff; --line: #e3e3de; --accent: #2f6fdb; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #141414; --fg: #ededea; --muted: #9a9a94; --card: #1e1e1d; --line: #2e2e2c; --accent: #7aa7ff; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  header { padding: 20px clamp(16px, 4vw, 40px) 12px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 20px; }
+  h1 { font-size: 22px; margin: 0; text-wrap: balance; overflow-wrap: anywhere; }
+  .facts { color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 clamp(16px, 4vw, 40px); }
+  nav button { font: inherit; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; min-height: 40px; }
+  nav button[aria-selected="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  main { padding: 12px clamp(16px, 4vw, 40px) 24px; }
+  .pane { display: none; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .pane.on { display: block; }
+  model-viewer { width: 100%; height: min(72vh, 820px); background: var(--card); }
+  .map { height: min(72vh, 820px); overflow: auto; display: grid; place-items: center; background: repeating-conic-gradient(var(--line) 0 25%, transparent 0 50%) 0 0 / 20px 20px; }
+  .map img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; }
+  .map.zoom img { max-width: none; max-height: none; cursor: zoom-out; }
+  .empty { padding: 48px 24px; text-align: center; color: var(--muted); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1px; background: var(--line); border-top: 1px solid var(--line); }
+  model-viewer.printview { height: min(56vh, 620px); }
+  model-viewer::part(default-progress-bar) { display: none; }
+  .stat { background: var(--card); padding: 16px 20px; }
+  .stat b { display: block; font-size: 20px; font-weight: 600; }
+  .stat span { color: var(--muted); font-size: 13px; }
+  footer { padding: 0 clamp(16px, 4vw, 40px) 32px; display: flex; flex-wrap: wrap; gap: 8px; }
+  footer a { color: var(--accent); text-decoration: none; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); min-height: 40px; display: inline-flex; align-items: center; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { text-align: left; padding: 10px 16px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; }
+  .tablewrap { overflow-x: auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title"></h1>
+  <div class="facts" id="facts"></div>
+</header>
+<nav role="tablist" id="tabs"></nav>
+<main id="panes"></main>
+<footer id="files"></footer>
+<script>
+const job = /*JOB*/null;
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"})[c]);
+const o = job.outputs || {};
+const clips = job.clips || [];
+document.title = job.title + " · twinprint";
+document.getElementById("title").textContent = job.title;
+const facts = [job.kind === "map" ? "Area map" : "Object scan", `${job.frames} frames`];
+if (job.kind === "map" && job.profile) facts.push(`${job.profile} quality`);
+if (job.kind === "scan" && job.detail) facts.push(`${job.detail} detail`);
+if (job.minutes != null) facts.push(`processed in ${job.minutes} min`);
+document.getElementById("facts").innerHTML = facts.map(f => `<span>${esc(f)}</span>`).join("");
+
+const orient = { y: "0deg 0deg 0deg", z: "0deg -90deg 0deg", "-z": "0deg 90deg 0deg", "-y": "0deg 180deg 0deg", x: "0deg 0deg 90deg", "-x": "0deg 0deg -90deg" }[job.up || "y"] || "0deg 0deg 0deg";
+const panes = [];
+if (o.model_glb) panes.push(["3D model", `<model-viewer src="${esc(o.model_glb)}" ${o.model_usdz ? `ios-src="${esc(o.model_usdz)}" ar` : ""} orientation="${orient}" camera-controls touch-action="pan-y" shadow-intensity="0.6" exposure="1" camera-orbit="30deg 65deg auto"></model-viewer>`]);
+if (o.ortho_png) panes.push(["Map", `<div class="map" id="map"><img src="${esc(o.ortho_png)}" alt="Top-down map"></div>`]);
+const pr = job.print;
+if (pr) panes.push(["Print", `${o.print_glb ? `<model-viewer class="printview" src="${esc(o.print_glb)}" camera-controls touch-action="pan-y" shadow-intensity="1" exposure="1.1" camera-orbit="35deg 70deg auto"></model-viewer>` : ""}<div class="stats">
+  <div class="stat"><b>${esc(pr.size_mm[0])} × ${esc(pr.size_mm[1])} × ${esc(pr.size_mm[2])} mm</b><span>Print size (W × D × H)</span></div>
+  <div class="stat"><b>${pr.watertight ? "Closed" : "Has gaps"}</b><span>Mesh ${pr.method === "rebuilt" ? "rebuilt as one surface" : "repaired"}</span></div>
+  <div class="stat"><b>${pr.volume_cm3 != null ? esc(pr.volume_cm3) + " cm³" : "–"}</b><span>Volume</span></div>
+  <div class="stat"><b>${esc(Number(pr.faces).toLocaleString())}</b><span>Triangles</span></div></div>`]);
+const flights = clips.filter(c => c.duration_s != null);
+if (flights.length) panes.push(["Flights", `<div class="tablewrap"><table><tr><th>Clip</th><th>Length</th><th>Path</th><th>Area across</th><th>Height change</th><th>Turned</th><th>Frames used</th></tr>${
+  flights.map(c => `<tr><td>${esc(c.clip)}</td><td>${esc(c.duration_s)} s</td><td>${esc(c.path_m)} m</td><td>${esc(c.extent_m)} m</td><td>${esc(c.alt_range_m)} m</td><td>${esc(c.yaw_sweep_deg)}°</td><td>${esc(c.frames)}</td></tr>`).join("")}</table></div>`]);
+if (!panes.length) panes.push(["Result", `<div class="empty">No model or map was produced. See the log in the job folder.</div>`]);
+
+const tabs = document.getElementById("tabs"), main = document.getElementById("panes");
+panes.forEach(([name, html], i) => {
+  const b = document.createElement("button");
+  b.textContent = name; b.setAttribute("role", "tab"); b.setAttribute("aria-selected", i === 0);
+  const p = document.createElement("section");
+  p.className = "pane" + (i === 0 ? " on" : ""); p.innerHTML = html;
+  b.onclick = () => { [...tabs.children].forEach(x => x.setAttribute("aria-selected", x === b)); [...main.children].forEach(x => x.classList.toggle("on", x === p)); };
+  tabs.append(b); main.append(p);
+});
+const map = document.getElementById("map");
+if (map) map.onclick = () => map.classList.toggle("zoom");
+
+const labels = { print_glb: null, print_3mf: "Print (.3mf)", print_stl: "Print (.stl)", model_glb: "3D model (.glb)", model_usdz: "AR model (.usdz)", model_obj: "3D model (.obj)", ortho_tif: "Map (GeoTIFF)", ortho_png: "Map (.png)", pointcloud: "Point cloud (.laz)", report_pdf: "Processing report (.pdf)" };
+document.getElementById("files").innerHTML = Object.entries(labels).filter(([k, l]) => l && o[k]).map(([k, l]) => `<a href="${esc(o[k])}" download>${l}</a>`).join("");
+</script>
+</body>
+</html>
