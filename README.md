@@ -16,7 +16,7 @@
 
 ## Install
 
-macOS on Apple Silicon, with [uv](https://docs.astral.sh/uv/), `ffmpeg` and `exiftool` (`brew install ffmpeg exiftool`). `scan` compiles its small Swift helper on first use, which needs the Xcode command line tools. `map` also needs Docker and pulls `opendronemap/odm`.
+macOS on Apple Silicon, with [uv](https://docs.astral.sh/uv/), `ffmpeg` and `exiftool` (`brew install ffmpeg exiftool`). `scan` compiles its small Swift helper on first use, which needs the Xcode command line tools. The viewer downloads Google's model-viewer library once and checks it against a pinned hash. `map` also needs Docker and pulls `opendronemap/odm`.
 
 ```
 git clone https://github.com/jgalea/twinprint

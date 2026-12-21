@@ -18,8 +18,8 @@ let details: [String: PhotogrammetrySession.Request.Detail] = [
 let detail = details[args[4]] ?? .medium
 
 var config = PhotogrammetrySession.Configuration()
-config.sampleOrdering = .sequential
-config.featureSensitivity = .high
+config.sampleOrdering = args.contains("--unordered") ? .unordered : .sequential
+config.featureSensitivity = args.contains("--normal") ? .normal : .high
 config.isObjectMaskingEnabled = !args.contains("--no-mask")
 
 let session: PhotogrammetrySession

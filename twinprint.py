@@ -39,6 +39,9 @@ ODM_IMAGE = "opendronemap/odm:latest"
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".mkv"}
 PHOTO_EXT = {".jpg", ".jpeg", ".heic", ".png", ".tif", ".tiff"}
 BED_MM = (256.0, 256.0, 256.0)
+MODEL_VIEWER = ("https://ajax.googleapis.com/ajax/libs/model-viewer/4.0.0/model-viewer.min.js",
+                "774edda21e1be2a0934e460ca5943af1fe3f88da130a9f98bd6a9d611576cacf")
+CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "twinprint"
 
 MAP_PROFILES = {
     "fast": ["--feature-quality", "medium", "--pc-quality", "low", "--mesh-octree-depth", "10"],
@@ -303,8 +306,25 @@ def gather_frames(videos, photos, images, step, max_frames, use_gps, min_move=0.
 
 # ---------- engines ----------
 
+def model_viewer_js():
+    """The 3D viewer library, fetched once and checked against a pinned hash."""
+    import hashlib
+    import urllib.request
+    path = CACHE / "model-viewer.min.js"
+    url, digest = MODEL_VIEWER
+    if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        CACHE.mkdir(parents=True, exist_ok=True)
+        log("downloading the 3D viewer library (once)")
+        with urllib.request.urlopen(url, timeout=60) as resp:
+            data = resp.read()
+        if hashlib.sha256(data).hexdigest() != digest:
+            die("the downloaded 3D viewer library doesn't match its pinned hash; not using it")
+        path.write_bytes(data)
+    return path
+
+
 def objcap_binary():
-    cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "twinprint"
+    cache = CACHE
     binary = cache / "objcap"
     src = HERE / "objcap.swift"
     if not binary.exists() or binary.stat().st_mtime < src.stat().st_mtime:
@@ -315,11 +335,21 @@ def objcap_binary():
 
 
 def run_objcap(images, out_dir, detail, mask):
+    code = objcap_once(images, out_dir, detail, mask, [])
+    if code != 0 or not any((out_dir / "obj").glob("*.obj")):
+        log("first attempt failed; retrying with unordered frame matching")
+        shutil.rmtree(out_dir / "obj", ignore_errors=True)
+        (out_dir / "model.usdz").unlink(missing_ok=True)
+        code = objcap_once(images, out_dir, detail, mask, ["--unordered"])
+    return code
+
+
+def objcap_once(images, out_dir, detail, mask, extra):
     out_dir.mkdir(parents=True, exist_ok=True)
-    cmd = [str(objcap_binary()), str(images), str(out_dir / "model.usdz"), str(out_dir / "obj"), detail]
+    cmd = [str(objcap_binary()), str(images), str(out_dir / "model.usdz"), str(out_dir / "obj"), detail, *extra]
     if not mask:
         cmd.append("--no-mask")
-    with open(out_dir / "objcap.log", "w") as fh:
+    with open(out_dir / "objcap.log", "a") as fh:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         shown = -10
         for line in proc.stdout:
@@ -401,7 +431,7 @@ def save_job(out, job):
     (out / "job.json").write_text(json.dumps(job, indent=2))
     safe = json.dumps(job).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     (out / "index.html").write_text((HERE / "viewer.html").read_text().replace("/*JOB*/null", safe))
-    shutil.copy(HERE / "model-viewer.min.js", out / "model-viewer.min.js")
+    shutil.copy(model_viewer_js(), out / "model-viewer.min.js")
 
 
 class ViewerHandler(http.server.SimpleHTTPRequestHandler):
@@ -478,9 +508,12 @@ def make_printable(src, up, size_mm, scale, base_mm, name, dest, resolution=320)
     if up.startswith("auto"):
         # Rest it on a stable side, preferring the one nearest the scan's own idea of up.
         hint = np.array({"auto": [0, 1, 0], "auto-z": [0, 0, 1]}[up], float)
+        # The scan's vertical axis is usually right even when its sign is flipped.
         transforms, probs = trimesh.poses.compute_stable_poses(mesh, n_samples=1)
-        likely = [i for i, pr in enumerate(probs) if pr >= 0.1 * max(probs)]
-        best = max(likely, key=lambda i: (transforms[i][:3, :3] @ hint)[2])
+        likely = [i for i, pr in enumerate(probs) if pr >= 0.05 * max(probs)]
+        dots = {i: float((transforms[i][:3, :3] @ hint)[2]) for i in likely}
+        upright = [i for i in likely if dots[i] >= 0.95] or [i for i in likely if dots[i] <= -0.95]
+        best = max(upright, key=lambda i: probs[i]) if upright else int(np.argmax(probs))
         mesh.apply_transform(transforms[best])
     else:
         axes = {"x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1]}
